@@ -10,6 +10,7 @@ import { uid } from './lib/geometry'
 import type { Signature } from './lib/signature'
 import { PageView } from './components/PageView'
 import { Toolbar } from './components/Toolbar'
+import { Thumbnails } from './components/Thumbnails'
 import { OptionsBar } from './components/OptionsBar'
 import { SignatureModal } from './components/SignatureModal'
 import './App.css'
@@ -311,7 +312,9 @@ export default function App() {
         </div>
       )}
 
-      <main
+      <div className="workspace">
+        <Thumbnails pages={doc.pages} sizes={doc.sizes} objects={objects} current={currentPage} onSelect={goToPage} />
+        <main
         className={`viewer ${panActive ? 'pan' : ''} ${panning ? 'panning' : ''}`}
         ref={scrollRef}
         {...panHandlers}
@@ -335,7 +338,8 @@ export default function App() {
             onEdit={setEditingId}
           />
         ))}
-      </main>
+        </main>
+      </div>
 
       <div className="pager">
         <span>페이지</span>
