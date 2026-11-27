@@ -252,16 +252,25 @@
 .options {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  min-height: 48px;
-  padding: 6px 20px;
+  /* One fixed-height row: wrapping would push the document down whenever the
+     selection changes, moving things out from under the pointer. */
+  flex-wrap: nowrap;
+  flex: none;
+  gap: 18px;
+  height: 48px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  /* no right padding: the sticky selection actions supply it */
+  padding: 0 0 0 20px;
   background: #fafbfc;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
 }
 
 .group {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -274,6 +283,8 @@
 
 .hint {
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .options select,
@@ -319,7 +330,15 @@
 }
 
 .selection-actions {
+  flex: none;
   display: inline-flex;
+  /* stays visible at the right edge when the options overflow sideways */
+  position: sticky;
+  right: 0;
+  align-self: stretch;
+  align-items: center;
+  padding: 0 20px 0 16px;
+  background: linear-gradient(to right, transparent, #fafbfc 12px);
   gap: 6px;
 }
 
