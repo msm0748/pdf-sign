@@ -50,13 +50,29 @@ export function PageView(props: Props) {
   useEffect(() => {
     if (!visible) return
     const canvas = canvasRef.current!
-    const dpr = window.devicePixelRatio || 1
-    const viewport = page.getViewport({ scale: scale * dpr, rotation: 0 })
-    canvas.width = Math.floor(viewport.width)
-    canvas.height = Math.floor(viewport.height)
-    const task = page.render({ canvas, viewport })
-    task.promise.catch(() => {}) // cancelled when zoom changes
-    return () => task.cancel()
+    let task: ReturnType<PDFPageProxy['render']> | null = null
+    // While zooming, the old bitmap is stretched by CSS; re-render once zooming pauses.
+    const delay = canvas.width ? 120 : 0
+    const timer = setTimeout(() => {
+      // Render off-screen, then copy, so the visible canvas never flashes blank.
+      const dpr = window.devicePixelRatio || 1
+      const viewport = page.getViewport({ scale: scale * dpr, rotation: 0 })
+      const off = document.createElement('canvas')
+      off.width = Math.floor(viewport.width)
+      off.height = Math.floor(viewport.height)
+      task = page.render({ canvas: off, viewport })
+      task.promise
+        .then(() => {
+          canvas.width = off.width
+          canvas.height = off.height
+          canvas.getContext('2d')!.drawImage(off, 0, 0)
+        })
+        .catch(() => {}) // cancelled when zoom changes again
+    }, delay)
+    return () => {
+      clearTimeout(timer)
+      task?.cancel()
+    }
   }, [page, scale, visible])
 
   const pt = (e: { clientX: number; clientY: number }) => {

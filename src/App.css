@@ -286,13 +286,29 @@
   padding: 24px 24px 96px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* pages center with auto margins, so a page wider than the view can still scroll to its left edge */
+  align-items: flex-start;
   gap: 20px;
+}
+
+.viewer.pan {
+  cursor: grab;
+  user-select: none;
+}
+
+.viewer.panning {
+  cursor: grabbing;
+}
+
+.viewer.pan .overlay,
+.viewer.pan .overlay * {
+  pointer-events: none !important;
 }
 
 .page {
   position: relative;
   flex: none;
+  margin: 0 auto;
   background: #fff;
   box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12), 0 4px 16px rgba(16, 24, 40, 0.06);
 }
@@ -411,6 +427,22 @@
   min-width: 46px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.pager .icon-btn.active {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.pager .zoom-reset {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 4px 2px;
+  border-radius: 6px;
+}
+
+.pager .zoom-reset:hover {
+  background: rgba(255, 255, 255, 0.15);
 }
 
 .pager .sep {

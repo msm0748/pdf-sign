@@ -4,6 +4,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { DrawOpts, ImageObj, LineOpts, Obj, PageSize, TextOpts, Tool } from './types'
 import { useObjectHistory } from './lib/history'
+import { useZoomPan } from './lib/useZoomPan'
 import { download, exportPdf } from './lib/exportPdf'
 import { uid } from './lib/geometry'
 import type { Signature } from './lib/signature'
@@ -23,7 +24,7 @@ interface Doc {
   sizes: PageSize[]
 }
 
-const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3]
+const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]
 
 export default function App() {
   const [doc, setDoc] = useState<Doc | null>(null)
@@ -169,6 +170,14 @@ export default function App() {
     objectsRef.current = objects
   }, [objects])
 
+  const { zoomTo, handMode, setHandMode, panActive, panning, panHandlers } = useZoomPan(scrollRef, scale, setScale, !!doc)
+
+  /** Buttons and ⌘+/⌘- step through ZOOMS, from wherever wheel zoom left off. */
+  const zoom = (dir: 1 | -1) => {
+    const next = dir > 0 ? ZOOMS.find((z) => z > scale + 0.001) : [...ZOOMS].reverse().find((z) => z < scale - 0.001)
+    if (next) zoomTo(next)
+  }
+
   // ---- keyboard shortcuts ----
   useEffect(() => {
     if (!doc) return
@@ -190,12 +199,26 @@ export default function App() {
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         e.preventDefault()
         deleteSelected()
+      } else if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault()
+        zoom(1)
+      } else if (mod && e.key === '-') {
+        e.preventDefault()
+        zoom(-1)
+      } else if (mod && e.key === '0') {
+        e.preventDefault()
+        zoomTo(1)
       } else if (e.key === 'Escape') {
         setSelectedId(null)
+      } else if (!mod && !e.altKey && e.key.toLowerCase() === 'h') {
+        setHandMode((v) => !v)
       } else if (!mod && !e.altKey) {
         const map: Record<string, Tool> = { v: 'select', t: 'text', d: 'draw', l: 'line' }
         const k = e.key.toLowerCase()
-        if (map[k]) changeTool(map[k])
+        if (map[k]) {
+          changeTool(map[k])
+          setHandMode(false)
+        }
         else if (k === 's') setShowSign(true)
       }
     }
@@ -226,11 +249,6 @@ export default function App() {
     scrollRef.current?.querySelector(`[data-page="${i}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const zoom = (dir: 1 | -1) => {
-    const i = ZOOMS.findIndex((z) => z >= scale - 0.001)
-    setScale(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, (i < 0 ? ZOOMS.length - 1 : i) + dir))])
-  }
-
   if (!doc) {
     return <UploadScreen loading={loading} error={error} onFile={openFile} />
   }
@@ -257,7 +275,10 @@ export default function App() {
 
       <Toolbar
         tool={tool}
-        setTool={changeTool}
+        setTool={(t) => {
+          changeTool(t)
+          setHandMode(false)
+        }}
         onSign={() => setShowSign(true)}
         canUndo={history.canUndo}
         canRedo={history.canRedo}
@@ -290,7 +311,11 @@ export default function App() {
         </div>
       )}
 
-      <main className="viewer" ref={scrollRef}>
+      <main
+        className={`viewer ${panActive ? 'pan' : ''} ${panning ? 'panning' : ''}`}
+        ref={scrollRef}
+        {...panHandlers}
+      >
         {doc.pages.map((page, i) => (
           <PageView
             key={i}
@@ -329,10 +354,24 @@ export default function App() {
           ›
         </button>
         <span className="sep" />
+        <button
+          className={`icon-btn ${handMode ? 'active' : ''}`}
+          aria-label="손 도구"
+          aria-pressed={handMode}
+          title="손 도구: 끌어서 화면 이동 (H, 또는 Space 누른 채 드래그)"
+          onClick={() => setHandMode((v) => !v)}
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11.5v-7a1.5 1.5 0 0 1 3 0V12M14 6.5a1.5 1.5 0 0 1 3 0V12M17 8.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-2c-2.5 0-4-1-5.5-3L4 14.5a1.6 1.6 0 0 1 2.4-2L8 14" />
+          </svg>
+        </button>
+        <span className="sep" />
         <button className="icon-btn" aria-label="축소" onClick={() => zoom(-1)}>
           −
         </button>
-        <span className="num-label">{Math.round(scale * 100)}%</span>
+        <button className="num-label zoom-reset" title="100%로 (⌘0)" onClick={() => zoomTo(1)}>
+          {Math.round(scale * 100)}%
+        </button>
         <button className="icon-btn" aria-label="확대" onClick={() => zoom(1)}>
           +
         </button>
