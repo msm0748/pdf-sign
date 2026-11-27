@@ -1,0 +1,374 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import * as pdfjs from 'pdfjs-dist'
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import type { DrawOpts, ImageObj, LineOpts, Obj, PageSize, TextOpts, Tool } from './types'
+import { useObjectHistory } from './lib/history'
+import { download, exportPdf } from './lib/exportPdf'
+import { uid } from './lib/geometry'
+import type { Signature } from './lib/signature'
+import { PageView } from './components/PageView'
+import { Toolbar } from './components/Toolbar'
+import { OptionsBar } from './components/OptionsBar'
+import { SignatureModal } from './components/SignatureModal'
+import './App.css'
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+
+interface Doc {
+  name: string
+  bytes: Uint8Array // untouched copy for pdf-lib (pdf.js takes ownership of its own copy)
+  pdf: PDFDocumentProxy
+  pages: PDFPageProxy[]
+  sizes: PageSize[]
+}
+
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3]
+
+export default function App() {
+  const [doc, setDoc] = useState<Doc | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [tool, setTool] = useState<Tool>('select')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [scale, setScale] = useState(1.25)
+  const [showSign, setShowSign] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [currentPage, setCurrentPage] = useState(0)
+  const [textOpts, setTextOpts] = useState<TextOpts>({
+    font: 'Helvetica',
+    size: 18,
+    color: '#111111',
+    fill: null,
+    opacity: 1,
+    align: 'left',
+  })
+  const [drawOpts, setDrawOpts] = useState<DrawOpts>({ mode: 'pen', color: '#1a73e8', width: 2 })
+  const [lineOpts, setLineOpts] = useState<LineOpts>({
+    color: '#1a73e8',
+    width: 3,
+    opacity: 1,
+    start: 'none',
+    end: 'none',
+    style: 'solid',
+  })
+  const history = useObjectHistory()
+  const { objects } = history
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const selected = objects.find((o) => o.id === selectedId)
+
+  async function openFile(file: File) {
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setError('PDF 파일만 열 수 있어요.')
+      return
+    }
+    setLoading(true)
+    setError('')
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise
+      const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
+      const sizes = pages.map((p) => {
+        const v = p.getViewport({ scale: 1, rotation: 0 })
+        return { width: v.width, height: v.height }
+      })
+      await doc?.pdf.loadingTask.destroy()
+      history.reset()
+      setSelectedId(null)
+      setEditingId(null)
+      setTool('select')
+      setCurrentPage(0)
+      setDoc({ name: file.name, bytes, pdf, pages, sizes })
+    } catch (e) {
+      const msg = (e as Error).name === 'PasswordException' ? '암호가 걸린 PDF는 열 수 없어요.' : 'PDF를 열 수 없어요. 파일이 손상되었을 수 있어요.'
+      setError(msg)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // ---- option changes apply to the tool defaults and to the selected object ----
+  const patchSelected = (type: Obj['type'], patch: Partial<Obj>) => {
+    if (!selected || selected.type !== type) return
+    history.commit((cur) => cur.map((o) => (o.id === selected.id ? ({ ...o, ...patch } as Obj) : o)))
+  }
+  const onText = (p: Partial<TextOpts>) => {
+    setTextOpts((o) => ({ ...o, ...p }))
+    patchSelected('text', p)
+  }
+  const onDraw = (p: Partial<DrawOpts>) => {
+    setDrawOpts((o) => ({ ...o, ...p }))
+    const { mode: _mode, ...rest } = p
+    patchSelected('ink', rest)
+  }
+  const onLine = (p: Partial<LineOpts>) => {
+    setLineOpts((o) => ({ ...o, ...p }))
+    patchSelected('line', p)
+  }
+
+  const deleteSelected = useCallback(() => {
+    if (!selectedId) return
+    history.commit((cur) => cur.filter((o) => o.id !== selectedId))
+    setSelectedId(null)
+    setEditingId(null)
+  }, [history, selectedId])
+
+  const changeTool = useCallback((t: Tool) => {
+    setTool(t)
+    setSelectedId(null)
+    setEditingId(null)
+  }, [])
+
+  function placeSignature(sig: Signature) {
+    if (!doc) return
+    const page = currentPage
+    const size = doc.sizes[page]
+    const w = Math.min(sig.width, 180, size.width * 0.6)
+    const h = (w * sig.height) / sig.width
+    // Center it in the visible part of the current page.
+    const el = scrollRef.current!.querySelector<HTMLElement>(`[data-page="${page}"]`)!
+    const pr = el.getBoundingClientRect()
+    const vr = scrollRef.current!.getBoundingClientRect()
+    const midY = ((Math.max(pr.top, vr.top) + Math.min(pr.bottom, vr.bottom)) / 2 - pr.top) / scale
+    const obj: ImageObj = {
+      id: uid(),
+      type: 'image',
+      page,
+      x: (size.width - w) / 2,
+      y: Math.min(Math.max(0, midY - h / 2), size.height - h),
+      w,
+      h,
+      src: sig.src,
+    }
+    history.commit((cur) => [...cur, obj])
+    setShowSign(false)
+    setTool('select')
+    setSelectedId(obj.id)
+  }
+
+  async function save() {
+    if (!doc) return
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    setSaving(true)
+    setError('')
+    try {
+      // Let a text box that was just blurred record its edit first.
+      await new Promise((r) => setTimeout(r, 0))
+      const bytes = await exportPdf(doc.bytes, objectsRef.current)
+      download(bytes, doc.name.replace(/\.pdf$/i, '') + '_signed.pdf')
+    } catch (e) {
+      console.error(e)
+      setError('PDF를 저장하지 못했어요. ' + (e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const objectsRef = useRef(objects)
+  useEffect(() => {
+    objectsRef.current = objects
+  }, [objects])
+
+  // ---- keyboard shortcuts ----
+  useEffect(() => {
+    if (!doc) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (showSign || t.closest('input, textarea, select')) return
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) history.redo()
+        else history.undo()
+        setSelectedId(null)
+      } else if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault()
+        history.redo()
+      } else if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        save()
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+        e.preventDefault()
+        deleteSelected()
+      } else if (e.key === 'Escape') {
+        setSelectedId(null)
+      } else if (!mod && !e.altKey) {
+        const map: Record<string, Tool> = { v: 'select', t: 'text', d: 'draw', l: 'line' }
+        const k = e.key.toLowerCase()
+        if (map[k]) changeTool(map[k])
+        else if (k === 's') setShowSign(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // ---- track which page is in view ----
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !doc) return
+    const onScroll = () => {
+      const mid = el.getBoundingClientRect().top + el.clientHeight / 2
+      const pages = el.querySelectorAll<HTMLElement>('.page')
+      for (const p of pages) {
+        const r = p.getBoundingClientRect()
+        if (r.bottom >= mid) {
+          setCurrentPage(Number(p.dataset.page))
+          break
+        }
+      }
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [doc])
+
+  const goToPage = (i: number) => {
+    scrollRef.current?.querySelector(`[data-page="${i}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const zoom = (dir: 1 | -1) => {
+    const i = ZOOMS.findIndex((z) => z >= scale - 0.001)
+    setScale(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, (i < 0 ? ZOOMS.length - 1 : i) + dir))])
+  }
+
+  if (!doc) {
+    return <UploadScreen loading={loading} error={error} onFile={openFile} />
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">✍︎</span>
+          <span className="filename" title={doc.name}>
+            {doc.name}
+          </span>
+        </div>
+        <div className="top-actions">
+          <label className="btn ghost">
+            다른 PDF 열기
+            <input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => e.target.files?.[0] && openFile(e.target.files[0])} />
+          </label>
+          <button className="btn primary" onClick={save} disabled={saving}>
+            {saving ? '저장 중…' : '저장 및 다운로드'}
+          </button>
+        </div>
+      </header>
+
+      <Toolbar
+        tool={tool}
+        setTool={changeTool}
+        onSign={() => setShowSign(true)}
+        canUndo={history.canUndo}
+        canRedo={history.canRedo}
+        onUndo={() => {
+          history.undo()
+          setSelectedId(null)
+        }}
+        onRedo={() => {
+          history.redo()
+          setSelectedId(null)
+        }}
+      />
+      <OptionsBar
+        tool={tool}
+        selected={selected}
+        textOpts={textOpts}
+        drawOpts={drawOpts}
+        lineOpts={lineOpts}
+        onText={onText}
+        onDraw={onDraw}
+        onLine={onLine}
+        onDelete={deleteSelected}
+      />
+      {error && (
+        <div className="banner error" role="alert">
+          {error}
+          <button className="icon-btn" aria-label="닫기" onClick={() => setError('')}>
+            ✕
+          </button>
+        </div>
+      )}
+
+      <main className="viewer" ref={scrollRef}>
+        {doc.pages.map((page, i) => (
+          <PageView
+            key={i}
+            page={page}
+            index={i}
+            size={doc.sizes[i]}
+            scale={scale}
+            tool={tool}
+            objects={objects.filter((o) => o.page === i)}
+            history={history}
+            selectedId={selectedId}
+            editingId={editingId}
+            textOpts={textOpts}
+            drawOpts={drawOpts}
+            lineOpts={lineOpts}
+            onSelect={setSelectedId}
+            onEdit={setEditingId}
+          />
+        ))}
+      </main>
+
+      <div className="pager">
+        <span>페이지</span>
+        <button className="icon-btn" aria-label="이전 페이지" disabled={currentPage === 0} onClick={() => goToPage(currentPage - 1)}>
+          ‹
+        </button>
+        <span className="num-label">
+          {currentPage + 1} / {doc.pages.length}
+        </span>
+        <button
+          className="icon-btn"
+          aria-label="다음 페이지"
+          disabled={currentPage >= doc.pages.length - 1}
+          onClick={() => goToPage(currentPage + 1)}
+        >
+          ›
+        </button>
+        <span className="sep" />
+        <button className="icon-btn" aria-label="축소" onClick={() => zoom(-1)}>
+          −
+        </button>
+        <span className="num-label">{Math.round(scale * 100)}%</span>
+        <button className="icon-btn" aria-label="확대" onClick={() => zoom(1)}>
+          +
+        </button>
+      </div>
+
+      {showSign && <SignatureModal onClose={() => setShowSign(false)} onPlace={placeSignature} />}
+    </div>
+  )
+}
+
+function UploadScreen({ loading, error, onFile }: { loading: boolean; error: string; onFile: (f: File) => void }) {
+  const [over, setOver] = useState(false)
+  return (
+    <div className="upload-screen">
+      <h1>PDF 서명</h1>
+      <p className="lead">PDF에 서명하고, 텍스트와 선, 그림을 추가하세요. 파일은 브라우저 밖으로 나가지 않아요.</p>
+      <label
+        className={`dropzone ${over ? 'over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setOver(false)
+          const f = e.dataTransfer.files[0]
+          if (f) onFile(f)
+        }}
+      >
+        <input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+        <strong>{loading ? '여는 중…' : 'PDF 파일을 여기에 끌어다 놓으세요'}</strong>
+        <span>또는</span>
+        <span className="btn primary">파일 선택</span>
+      </label>
+      {error && <p className="error">{error}</p>}
+    </div>
+  )
+}
