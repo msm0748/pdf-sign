@@ -318,6 +318,11 @@
   margin-left: auto;
 }
 
+.selection-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
 .caps {
   display: inline-flex;
   gap: 4px;

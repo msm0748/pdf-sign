@@ -3,7 +3,7 @@ import { AnnotationMode, type PDFPageProxy } from 'pdfjs-dist'
 import type { StaticImage, DrawOpts, ImageObj, InkObj, LineObj, Obj, PageSize, TextObj, TextOpts, LineOpts, Tool } from '../types'
 import type { ObjectHistory } from '../lib/history'
 import { CSS_FONT, LINE_HEIGHT, measureText } from '../lib/fonts'
-import { arrowHead, dashArray, distToPolyline, inkPath, shaftEnds, uid } from '../lib/geometry'
+import { arrowHead, dashArray, distToPolyline, inkPath, shaftEnds, translate, uid } from '../lib/geometry'
 
 type Gesture =
   | { kind: 'ink'; id: string }
@@ -380,17 +380,6 @@ export function PageView(props: Props) {
 function finishEditing() {
   const el = document.activeElement
   if (el instanceof HTMLTextAreaElement && el.classList.contains('editing')) el.blur()
-}
-
-function translate(o: Obj, dx: number, dy: number): Obj {
-  switch (o.type) {
-    case 'ink':
-      return { ...o, points: o.points.map((v, i) => v + (i % 2 ? dy : dx)) }
-    case 'line':
-      return { ...o, x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy }
-    default:
-      return { ...o, x: o.x + dx, y: o.y + dy }
-  }
 }
 
 function LineShape({

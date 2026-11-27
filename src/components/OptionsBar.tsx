@@ -16,6 +16,7 @@ interface Props {
   onDraw: (p: Partial<DrawOpts>) => void
   onLine: (p: Partial<LineOpts>) => void
   onDelete: () => void
+  onDuplicate: () => void
 }
 
 /** Keeps focus in an open text box when a button here is clicked. */
@@ -132,9 +133,14 @@ export function OptionsBar(p: Props) {
     <div className="options" onMouseDown={keepFocus}>
       {body}
       {p.selected && (
-        <button className="chip danger push-right" onClick={p.onDelete} title="삭제 (Delete)">
-          삭제
-        </button>
+        <span className="push-right selection-actions">
+          <button className="chip" onClick={p.onDuplicate} title="복제 (⌘D) · 복사 ⌘C, 붙여넣기 ⌘V">
+            복제
+          </button>
+          <button className="chip danger" onClick={p.onDelete} title="삭제 (Delete)">
+            삭제
+          </button>
+        </span>
       )}
     </div>
   )
@@ -143,7 +149,7 @@ export function OptionsBar(p: Props) {
 function hint(tool: Tool) {
   switch (tool) {
     case 'select':
-      return '개체를 클릭해 선택하고, 드래그해서 옮기세요. 텍스트는 더블클릭하면 수정할 수 있어요.'
+      return '개체를 클릭해 선택하고 드래그해서 옮기세요. 텍스트는 더블클릭하면 수정돼요. ⌘C·⌘V로 복사·붙여넣기, ⌘D로 복제할 수 있어요.'
     default:
       return ''
   }

@@ -1,4 +1,5 @@
-import type { LineObj } from '../types'
+import type { LineObj, Obj } from '../types'
+import { measureText } from './fonts'
 
 export function uid() {
   return Math.random().toString(36).slice(2, 10)
@@ -70,4 +71,29 @@ export function dashArray(style: LineObj['style'], width: number): number[] | un
   if (style === 'dashed') return [width * 3, width * 2]
   if (style === 'dotted') return [width * 0.01, width * 2]
   return undefined
+}
+
+export function translate(o: Obj, dx: number, dy: number): Obj {
+  switch (o.type) {
+    case 'ink':
+      return { ...o, points: o.points.map((v, i) => v + (i % 2 ? dy : dx)) }
+    case 'line':
+      return { ...o, x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy }
+    default:
+      return { ...o, x: o.x + dx, y: o.y + dy }
+  }
+}
+
+/** Visual bounds of an object in top-left page coordinates (points). */
+export function objectBounds(o: Obj) {
+  if (o.type === 'text') {
+    const b = measureText(o.text || ' ', o.font, o.size)
+    return { x0: o.x, y0: o.y, x1: o.x + b.width, y1: o.y + b.height }
+  }
+  if (o.type === 'image') return { x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h }
+  const pts = o.type === 'ink' ? o.points : [o.x1, o.y1, o.x2, o.y2]
+  const xs = pts.filter((_, i) => i % 2 === 0)
+  const ys = pts.filter((_, i) => i % 2 === 1)
+  const r = o.width / 2
+  return { x0: Math.min(...xs) - r, y0: Math.min(...ys) - r, x1: Math.max(...xs) + r, y1: Math.max(...ys) + r }
 }

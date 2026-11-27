@@ -6,7 +6,7 @@ import { importAnnotations, loadAnnotationSource } from './lib/annotations'
 import { useObjectHistory } from './lib/history'
 import { useZoomPan } from './lib/useZoomPan'
 import { download, exportPdf } from './lib/exportPdf'
-import { uid } from './lib/geometry'
+import { objectBounds, translate, uid } from './lib/geometry'
 import type { Signature } from './lib/signature'
 import { PageView } from './components/PageView'
 import { Toolbar } from './components/Toolbar'
@@ -130,6 +130,46 @@ export default function App() {
     setEditingId(null)
   }, [history, selectedId])
 
+  // ---- copy / paste ----
+  // App-internal clipboard: the copied object and how many times it was pasted,
+  // so repeated pastes cascade instead of stacking exactly on top of each other.
+  const clipboard = useRef<{ obj: Obj; pastes: number } | null>(null)
+
+  const copySelected = () => {
+    if (!selected) return false
+    const { origin: _origin, ...copy } = selected
+    clipboard.current = { obj: copy as Obj, pastes: 0 }
+    return true
+  }
+
+  const paste = () => {
+    const clip = clipboard.current
+    if (!clip || !doc) return
+    // Paste onto the page in view; offset only when it lands on the source page.
+    const page = currentPage
+    const size = doc.sizes[page]
+    clip.pastes += 1
+    const step = page === clip.obj.page ? 12 * clip.pastes : 0
+    let obj = translate({ ...clip.obj, id: uid(), page }, step, step)
+    // Keep it on the page.
+    const b = objectBounds(obj)
+    const dx = b.x1 > size.width ? size.width - b.x1 : b.x0 < 0 ? -b.x0 : 0
+    const dy = b.y1 > size.height ? size.height - b.y1 : b.y0 < 0 ? -b.y0 : 0
+    if (dx || dy) obj = translate(obj, dx, dy)
+    history.commit((cur) => [...cur, obj])
+    setTool('select')
+    setEditingId(null)
+    setSelectedId(obj.id)
+  }
+
+  const duplicateSelected = () => {
+    if (copySelected()) paste()
+  }
+
+  const cutSelected = () => {
+    if (copySelected()) deleteSelected()
+  }
+
   const changeTool = useCallback((t: Tool) => {
     setTool(t)
     setSelectedId(null)
@@ -211,6 +251,18 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault()
         save()
+      } else if (mod && e.key.toLowerCase() === 'c' && selected) {
+        e.preventDefault()
+        copySelected()
+      } else if (mod && e.key.toLowerCase() === 'x' && selected) {
+        e.preventDefault()
+        cutSelected()
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboard.current) {
+        e.preventDefault()
+        paste()
+      } else if (mod && e.key.toLowerCase() === 'd' && selected) {
+        e.preventDefault()
+        duplicateSelected()
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         e.preventDefault()
         deleteSelected()
@@ -321,6 +373,7 @@ export default function App() {
         onDraw={onDraw}
         onLine={onLine}
         onDelete={deleteSelected}
+        onDuplicate={duplicateSelected}
       />
       {error && (
         <div className="banner error" role="alert">
