@@ -25,6 +25,9 @@ interface Doc {
   imported: ImportedAnnot[] // annotations from the file that became editable objects
 }
 
+/** Default color for every tool (matches the black swatch in the palettes). */
+const DEFAULT_COLOR = '#111111'
+
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]
 
 export default function App() {
@@ -41,14 +44,14 @@ export default function App() {
   const [textOpts, setTextOpts] = useState<TextOpts>({
     font: 'Helvetica',
     size: 18,
-    color: '#111111',
+    color: DEFAULT_COLOR,
     fill: null,
     opacity: 1,
     align: 'left',
   })
-  const [drawOpts, setDrawOpts] = useState<DrawOpts>({ mode: 'pen', color: '#1a73e8', width: 2 })
+  const [drawOpts, setDrawOpts] = useState<DrawOpts>({ mode: 'pen', color: DEFAULT_COLOR, width: 2 })
   const [lineOpts, setLineOpts] = useState<LineOpts>({
-    color: '#1a73e8',
+    color: DEFAULT_COLOR,
     width: 3,
     opacity: 1,
     start: 'none',
