@@ -349,7 +349,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <span className="logo">✍︎</span>
+          <img className="logo" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
           <span className="filename" title={doc.name}>
             {doc.name}
           </span>
