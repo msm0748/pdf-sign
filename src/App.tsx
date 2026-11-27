@@ -17,6 +17,17 @@ import './App.css'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
+// Data files pdf.js needs for non-embedded CJK fonts, standard fonts, JPEG 2000 /
+// JBIG2 images and color profiles. Served from /pdfjs/ by the plugin in vite.config.ts.
+const pdfjsBase = new URL(`${import.meta.env.BASE_URL}pdfjs/`, window.location.href).href
+const PDFJS_DATA = {
+  cMapUrl: `${pdfjsBase}cmaps/`,
+  cMapPacked: true,
+  standardFontDataUrl: `${pdfjsBase}standard_fonts/`,
+  wasmUrl: `${pdfjsBase}wasm/`,
+  iccUrl: `${pdfjsBase}iccs/`,
+}
+
 interface Doc {
   name: string
   bytes: Uint8Array // untouched copy for pdf-lib (pdf.js takes ownership of its own copy)
@@ -69,7 +80,7 @@ export default function App() {
     setError('')
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise
+      const pdf = await pdfjs.getDocument({ data: bytes.slice(), ...PDFJS_DATA }).promise
       const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
       const sizes = pages.map((p) => {
         const v = p.getViewport({ scale: 1, rotation: 0 })
