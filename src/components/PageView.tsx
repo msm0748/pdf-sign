@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PDFPageProxy } from 'pdfjs-dist'
-import type { DrawOpts, ImageObj, InkObj, LineObj, Obj, PageSize, TextObj, TextOpts, LineOpts, Tool } from '../types'
+import { AnnotationMode, type PDFPageProxy } from 'pdfjs-dist'
+import type { StaticImage, DrawOpts, ImageObj, InkObj, LineObj, Obj, PageSize, TextObj, TextOpts, LineOpts, Tool } from '../types'
 import type { ObjectHistory } from '../lib/history'
 import { CSS_FONT, LINE_HEIGHT, measureText } from '../lib/fonts'
 import { arrowHead, dashArray, distToPolyline, inkPath, shaftEnds, uid } from '../lib/geometry'
@@ -17,6 +17,7 @@ interface Props {
   page: PDFPageProxy
   index: number
   size: PageSize
+  statics: StaticImage[]
   scale: number
   tool: Tool
   objects: Obj[]
@@ -60,7 +61,8 @@ export function PageView(props: Props) {
       const off = document.createElement('canvas')
       off.width = Math.floor(viewport.width)
       off.height = Math.floor(viewport.height)
-      task = page.render({ canvas: off, viewport })
+      // Annotations are drawn by the app (as objects or static pictures), not by pdf.js.
+      task = page.render({ canvas: off, viewport, annotationMode: AnnotationMode.DISABLE })
       task.promise
         .then(() => {
           canvas.width = off.width
@@ -261,6 +263,16 @@ export function PageView(props: Props) {
       style={{ width: size.width * scale, height: size.height * scale }}
     >
       <canvas ref={canvasRef} style={{ width: size.width * scale, height: size.height * scale }} />
+      {props.statics.map((st, i) => (
+        <img
+          key={i}
+          className="static-annot"
+          src={st.src}
+          alt=""
+          draggable={false}
+          style={{ left: st.x * scale, top: st.y * scale, width: st.w * scale, height: st.h * scale }}
+        />
+      ))}
       <div
         ref={overlayRef}
         className={`overlay tool-${tool}`}

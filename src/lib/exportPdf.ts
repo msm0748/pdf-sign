@@ -1,13 +1,17 @@
 import {
   BlendMode,
   LineCapStyle,
+  PDFArray,
   PDFDocument,
+  PDFName,
+  PDFRef,
   StandardFonts,
   rgb,
   type PDFFont,
   type PDFPage,
 } from 'pdf-lib'
-import type { ImageObj, InkObj, LineObj, Obj, StdFont, TextObj } from '../types'
+import type { ImageObj, ImportedAnnot, InkObj, LineObj, Obj, StdFont, TextObj } from '../types'
+import { snapshot } from './annotations'
 import { CSS_FONT, LINE_HEIGHT, measureText } from './fonts'
 import { arrowHead, dashArray, inkPath, shaftEnds } from './geometry'
 
@@ -40,9 +44,50 @@ function mapper(page: PDFPage) {
   }
 }
 
-export async function exportPdf(original: Uint8Array, objects: Obj[]): Promise<Uint8Array> {
+/** pdf.js annotation ids look like "12R" (generation 0) or "12R3". */
+function parseRef(id: string | null): PDFRef | null {
+  const m = id?.match(/^(\d+)R(\d*)$/)
+  return m ? PDFRef.of(Number(m[1]), m[2] ? Number(m[2]) : 0) : null
+}
+
+/**
+ * Annotations imported from the file are kept exactly as they were unless the user
+ * changed or deleted them. Changed ones are removed and redrawn like any other object.
+ */
+function changedImports(objects: Obj[], imported: ImportedAnnot[]) {
+  const byOrigin = new Map<string, Obj[]>()
+  for (const o of objects) if (o.origin) byOrigin.set(o.origin, [...(byOrigin.get(o.origin) ?? []), o])
+  return new Set(imported.filter((a) => snapshot(byOrigin.get(a.ref) ?? []) !== a.snapshot).map((a) => a.ref))
+}
+
+function removeAnnotation(doc: PDFDocument, page: PDFPage, ids: (string | null)[]) {
+  const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray)
+  for (const id of ids) {
+    const ref = parseRef(id)
+    if (!ref) continue
+    if (annots) {
+      for (let i = annots.size() - 1; i >= 0; i--) {
+        const item = annots.get(i)
+        if (item instanceof PDFRef && item.objectNumber === ref.objectNumber && item.generationNumber === ref.generationNumber) {
+          annots.remove(i)
+        }
+      }
+    }
+    doc.context.delete(ref)
+  }
+}
+
+export async function exportPdf(original: Uint8Array, objects: Obj[], imported: ImportedAnnot[] = []): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { ignoreEncryption: true })
   const pages = doc.getPages()
+
+  const replaced = changedImports(objects, imported)
+  for (const a of imported) {
+    if (replaced.has(a.ref) && pages[a.page]) removeAnnotation(doc, pages[a.page], [a.ref, a.popupRef])
+  }
+  // Unchanged imported annotations are still in the file; don't draw them again.
+  objects = objects.filter((o) => !o.origin || replaced.has(o.origin))
+
   const fonts = new Map<StdFont, PDFFont>()
   const font = async (f: StdFont) => {
     if (!fonts.has(f)) fonts.set(f, await doc.embedFont(STD[f]))

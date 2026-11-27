@@ -412,6 +412,11 @@
   display: block;
 }
 
+.static-annot {
+  position: absolute;
+  pointer-events: none;
+}
+
 .overlay {
   position: absolute;
   inset: 0;

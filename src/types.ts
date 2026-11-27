@@ -12,6 +12,11 @@ export type LineStyle = 'solid' | 'dashed' | 'dotted'
 interface Base {
   id: string
   page: number // 0-based
+  /**
+   * Set on objects imported from an annotation already in the PDF: that annotation's
+   * object reference (pdf.js id, e.g. "12R"). Used on save to keep or replace it.
+   */
+  origin?: string
 }
 
 export interface TextObj extends Base {
@@ -88,4 +93,21 @@ export interface LineOpts {
 export interface PageSize {
   width: number
   height: number
+}
+
+/** A visible annotation that is shown but not editable (e.g. form fields). */
+export interface StaticImage {
+  x: number
+  y: number
+  w: number
+  h: number
+  src: string
+}
+
+/** One annotation imported from the original PDF, and what it looked like on import. */
+export interface ImportedAnnot {
+  ref: string // pdf.js id, e.g. "12R" or "12R1"
+  page: number
+  popupRef: string | null
+  snapshot: string // objects created from it, serialized; compared on save
 }

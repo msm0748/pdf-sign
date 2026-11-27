@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import type { PDFPageProxy } from 'pdfjs-dist'
-import type { Obj, PageSize } from '../types'
+import { AnnotationMode, type PDFPageProxy } from 'pdfjs-dist'
+import type { Obj, PageSize, StaticImage } from '../types'
 import { CSS_FONT, LINE_HEIGHT } from '../lib/fonts'
 import { arrowHead, dashArray, inkPath, shaftEnds } from '../lib/geometry'
 
@@ -9,12 +9,13 @@ const THUMB_WIDTH = 120
 interface Props {
   pages: PDFPageProxy[]
   sizes: PageSize[]
+  statics: StaticImage[][]
   objects: Obj[]
   current: number
   onSelect: (index: number) => void
 }
 
-export function Thumbnails({ pages, sizes, objects, current, onSelect }: Props) {
+export function Thumbnails({ pages, sizes, statics, objects, current, onSelect }: Props) {
   const listRef = useRef<HTMLDivElement>(null)
 
   // Keep the current page's thumbnail in view as the document scrolls.
@@ -36,7 +37,7 @@ export function Thumbnails({ pages, sizes, objects, current, onSelect }: Props) 
             aria-current={i === current ? 'page' : undefined}
             onClick={() => onSelect(i)}
           >
-            <Thumb page={page} size={sizes[i]} objects={objects.filter((o) => o.page === i)} />
+            <Thumb page={page} size={sizes[i]} statics={statics[i]} objects={objects.filter((o) => o.page === i)} />
             <span className="thumb-num">{i + 1}</span>
           </button>
         ))}
@@ -45,7 +46,17 @@ export function Thumbnails({ pages, sizes, objects, current, onSelect }: Props) 
   )
 }
 
-const Thumb = memo(function Thumb({ page, size, objects }: { page: PDFPageProxy; size: PageSize; objects: Obj[] }) {
+const Thumb = memo(function Thumb({
+  page,
+  size,
+  statics,
+  objects,
+}: {
+  page: PDFPageProxy
+  size: PageSize
+  statics: StaticImage[]
+  objects: Obj[]
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
@@ -65,7 +76,7 @@ const Thumb = memo(function Thumb({ page, size, objects }: { page: PDFPageProxy;
     const viewport = page.getViewport({ scale: scale * dpr, rotation: 0 })
     canvas.width = Math.floor(viewport.width)
     canvas.height = Math.floor(viewport.height)
-    const task = page.render({ canvas, viewport })
+    const task = page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE })
     task.promise.catch(() => {})
     return () => task.cancel()
   }, [page, scale, visible])
@@ -73,15 +84,18 @@ const Thumb = memo(function Thumb({ page, size, objects }: { page: PDFPageProxy;
   return (
     <div className="thumb-page" ref={boxRef} style={{ width: THUMB_WIDTH, height }}>
       <canvas ref={canvasRef} style={{ width: THUMB_WIDTH, height }} />
-      {objects.length > 0 && <MiniObjects objects={objects} size={size} />}
+      {(objects.length > 0 || statics.length > 0) && <MiniObjects objects={objects} statics={statics} size={size} />}
     </div>
   )
 })
 
 /** A simplified, non-interactive drawing of the page's added objects. */
-function MiniObjects({ objects, size }: { objects: Obj[]; size: PageSize }) {
+function MiniObjects({ objects, statics, size }: { objects: Obj[]; statics: StaticImage[]; size: PageSize }) {
   return (
     <svg className="thumb-objects" viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden>
+      {statics.map((st, i) => (
+        <image key={`s${i}`} href={st.src} x={st.x} y={st.y} width={st.w} height={st.h} preserveAspectRatio="none" />
+      ))}
       {objects.map((o) => {
         switch (o.type) {
           case 'ink':

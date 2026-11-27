@@ -62,8 +62,9 @@ export function useObjectHistory() {
     })
   }, [])
 
-  const reset = useCallback(() => {
-    setState({ past: [], present: [], future: [], base: null })
+  /** Starts a fresh history whose first state is `initial` (cannot be undone past it). */
+  const reset = useCallback((initial: Obj[] = []) => {
+    setState({ past: [], present: initial, future: [], base: null })
   }, [])
 
   return {

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import type { DrawOpts, ImageObj, LineOpts, Obj, PageSize, TextOpts, Tool } from './types'
+import type { DrawOpts, ImageObj, ImportedAnnot, LineOpts, Obj, PageSize, StaticImage, TextOpts, Tool } from './types'
+import { importAnnotations } from './lib/annotations'
 import { useObjectHistory } from './lib/history'
 import { useZoomPan } from './lib/useZoomPan'
 import { download, exportPdf } from './lib/exportPdf'
@@ -34,6 +35,8 @@ interface Doc {
   pdf: PDFDocumentProxy
   pages: PDFPageProxy[]
   sizes: PageSize[]
+  statics: StaticImage[][] // per page: annotations shown but not editable (form fields)
+  imported: ImportedAnnot[] // annotations from the file that became editable objects
 }
 
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]
@@ -86,13 +89,26 @@ export default function App() {
         const v = p.getViewport({ scale: 1, rotation: 0 })
         return { width: v.width, height: v.height }
       })
+      // Bring annotations made in other apps in as editable objects.
+      const statics: StaticImage[][] = []
+      const imported: ImportedAnnot[] = []
+      const initial: Obj[] = []
+      for (let i = 0; i < pages.length; i++) {
+        const r = await importAnnotations(pages[i], i).catch((err) => {
+          console.warn(`Could not import annotations on page ${i + 1}`, err)
+          return { objects: [], statics: [], imported: [] }
+        })
+        statics.push(r.statics)
+        imported.push(...r.imported)
+        initial.push(...r.objects)
+      }
       await doc?.pdf.loadingTask.destroy()
-      history.reset()
+      history.reset(initial)
       setSelectedId(null)
       setEditingId(null)
       setTool('select')
       setCurrentPage(0)
-      setDoc({ name: file.name, bytes, pdf, pages, sizes })
+      setDoc({ name: file.name, bytes, pdf, pages, sizes, statics, imported })
     } catch (e) {
       const msg = (e as Error).name === 'PasswordException' ? '암호가 걸린 PDF는 열 수 없어요.' : 'PDF를 열 수 없어요. 파일이 손상되었을 수 있어요.'
       setError(msg)
@@ -168,7 +184,7 @@ export default function App() {
     try {
       // Let a text box that was just blurred record its edit first.
       await new Promise((r) => setTimeout(r, 0))
-      const bytes = await exportPdf(doc.bytes, objectsRef.current)
+      const bytes = await exportPdf(doc.bytes, objectsRef.current, doc.imported)
       download(bytes, doc.name.replace(/\.pdf$/i, '') + '_signed.pdf')
     } catch (e) {
       console.error(e)
@@ -324,7 +340,7 @@ export default function App() {
       )}
 
       <div className="workspace">
-        <Thumbnails pages={doc.pages} sizes={doc.sizes} objects={objects} current={currentPage} onSelect={goToPage} />
+        <Thumbnails pages={doc.pages} sizes={doc.sizes} statics={doc.statics} objects={objects} current={currentPage} onSelect={goToPage} />
         <main
         className={`viewer ${panActive ? 'pan' : ''} ${panning ? 'panning' : ''}`}
         ref={scrollRef}
@@ -336,6 +352,7 @@ export default function App() {
             page={page}
             index={i}
             size={doc.sizes[i]}
+            statics={doc.statics[i]}
             scale={scale}
             tool={tool}
             objects={objects.filter((o) => o.page === i)}
