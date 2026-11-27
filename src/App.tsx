@@ -27,6 +27,8 @@ interface Doc {
 
 /** Default color for every tool (matches the black swatch in the palettes). */
 const DEFAULT_COLOR = '#111111'
+/** The highlighter starts yellow (the palette's yellow swatch). */
+const DEFAULT_HIGHLIGHT = '#f2a900'
 
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]
 
@@ -49,7 +51,12 @@ export default function App() {
     opacity: 1,
     align: 'left',
   })
-  const [drawOpts, setDrawOpts] = useState<DrawOpts>({ mode: 'pen', color: DEFAULT_COLOR, width: 2 })
+  const [drawOpts, setDrawOpts] = useState<DrawOpts>({
+    mode: 'pen',
+    color: DEFAULT_COLOR,
+    highlightColor: DEFAULT_HIGHLIGHT,
+    width: 2,
+  })
   const [lineOpts, setLineOpts] = useState<LineOpts>({
     color: DEFAULT_COLOR,
     width: 3,
@@ -109,7 +116,7 @@ export default function App() {
 
   // ---- option changes apply to the tool defaults and to the selected object ----
   const patchSelected = (type: Obj['type'], patch: Partial<Obj>) => {
-    if (!selected || selected.type !== type) return
+    if (!selected || selected.type !== type || !Object.keys(patch).length) return
     history.commit((cur) => cur.map((o) => (o.id === selected.id ? ({ ...o, ...patch } as Obj) : o)))
   }
   const onText = (p: Partial<TextOpts>) => {
@@ -117,9 +124,19 @@ export default function App() {
     patchSelected('text', p)
   }
   const onDraw = (p: Partial<DrawOpts>) => {
-    setDrawOpts((o) => ({ ...o, ...p }))
-    const { mode: _mode, ...rest } = p
-    patchSelected('ink', rest)
+    const { color, ...rest } = p
+    if (color) {
+      // The color picked applies to the highlighter or the pen, whichever is in use
+      // (or whichever the selected stroke was drawn with).
+      const highlighter = selected?.type === 'ink' ? selected.highlighter : drawOpts.mode === 'highlighter'
+      setDrawOpts((o) => ({ ...o, ...rest, [highlighter ? 'highlightColor' : 'color']: color }))
+    } else {
+      setDrawOpts((o) => ({ ...o, ...rest }))
+    }
+    patchSelected('ink', {
+      ...(color ? { color } : {}),
+      ...(p.width !== undefined ? { width: p.width } : {}),
+    })
   }
   const onLine = (p: Partial<LineOpts>) => {
     setLineOpts((o) => ({ ...o, ...p }))

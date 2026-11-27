@@ -90,7 +90,10 @@ export function OptionsBar(p: Props) {
               <Widths value={p.selected?.type === 'ink' ? p.selected.width : o.width} onChange={(width) => p.onDraw({ width })} />
             </Group>
             <Group label="색상">
-              <Colors value={p.selected?.type === 'ink' ? p.selected.color : o.color} onChange={(c) => c && p.onDraw({ color: c })} />
+              <Colors
+                value={p.selected?.type === 'ink' ? p.selected.color : o.mode === 'highlighter' ? o.highlightColor : o.color}
+                onChange={(c) => c && p.onDraw({ color: c })}
+              />
             </Group>
           </>
         )}

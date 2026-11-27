@@ -125,7 +125,7 @@ export function PageView(props: Props) {
         type: 'ink',
         page: index,
         points: [p.x, p.y],
-        color: drawOpts.color,
+        color: hl ? drawOpts.highlightColor : drawOpts.color,
         width: hl ? drawOpts.width * 4 : drawOpts.width,
         opacity: hl ? 0.4 : 1,
         highlighter: hl,

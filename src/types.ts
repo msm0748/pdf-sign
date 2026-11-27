@@ -79,7 +79,8 @@ export interface TextOpts {
 
 export interface DrawOpts {
   mode: PenMode
-  color: string
+  color: string // pen
+  highlightColor: string // highlighter has its own color
   width: number
 }
 
