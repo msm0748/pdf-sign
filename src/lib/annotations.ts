@@ -1,5 +1,5 @@
 import { AnnotationMode, type PDFPageProxy } from 'pdfjs-dist'
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFString } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString } from 'pdf-lib'
 import type { ImportedAnnot, InkObj, LineObj, Obj, StaticImage, StdFont, TextObj, ImageObj } from '../types'
 import { uid } from './geometry'
 import { openPdf } from './pdfjs'
@@ -40,6 +40,8 @@ export const APP_DATA_KEY = 'PDFSignObj'
 export interface RawAnnot {
   da?: string // default appearance, e.g. "/Helv 16 Tf 0 0 0.6 rg"
   data?: Partial<Obj> // settings written by this app
+  /** Line endpoints as written. pdf.js sorts them like a rectangle, losing direction. */
+  line?: number[]
 }
 
 /** The original file opened with pdf-lib, plus raw values for each annotation by pdf.js id. */
@@ -63,6 +65,9 @@ export async function loadAnnotationSource(bytes: Uint8Array): Promise<AnnotSour
       const dict = doc.context.lookupMaybe(ref, PDFDict)
       if (!dict) continue
       const raw: RawAnnot = { da: text(dict.get(PDFName.of('DA'))) }
+      const l = dict.lookupMaybe(PDFName.of('L'), PDFArray)
+      const nums = l?.asArray().map((v) => (v instanceof PDFNumber ? v.asNumber() : NaN))
+      if (nums?.length === 4 && nums.every(Number.isFinite)) raw.line = nums
       const json = text(dict.get(PDFName.of(APP_DATA_KEY)))
       if (json) {
         try {
@@ -134,7 +139,7 @@ export async function importAnnotations(
   const X = (x: number) => x - vx0
   const Y = (y: number) => vy1 - y
 
-  const native: { a: AnnotData; objs: Obj[] }[] = []
+  const native: { a: AnnotData; objs: Obj[]; verify: boolean }[] = []
   const pictures: { a: AnnotData; exact: boolean }[] = []
 
   for (const a of annots) {
@@ -148,12 +153,33 @@ export async function importAnnotations(
     }
     if (data?.type && data.type !== 'image') {
       // Written by this app: restore its exact settings.
-      native.push({ a, objs: [{ ...data, id: uid(), page: index, origin: a.id } as Obj] })
+      native.push({ a, objs: [{ ...data, id: uid(), page: index, origin: a.id } as Obj], verify: false })
       continue
     }
-    const objs = toNative(a, index, X, Y, r?.da)
-    if (objs) native.push({ a, objs })
+    const objs = toNative(a, index, X, Y, r)
+    // Strokes rebuilt from coordinates are checked against how the annotation really looks.
+    if (objs) native.push({ a, objs, verify: !!source && (a.subtype === 'Ink' || a.subtype === 'Line') })
     else pictures.push({ a, exact: false })
+  }
+
+  const toCheck = native.filter((n) => n.verify)
+  if (toCheck.length && source) {
+    const crops = await rasterizeIsolated(
+      source,
+      index,
+      toCheck.map((n) => ({ a: n.a, exact: false })),
+    ).catch(() => null)
+    toCheck.forEach((n, i) => {
+      const crop = crops?.[i]
+      if (!crop || looksTheSame(n.objs, crop, page.view)) return
+      // Our redraw doesn't match its real appearance: keep the real one as a picture.
+      native.splice(native.indexOf(n), 1)
+      const [x0, y0, x1, y1] = crop.rect
+      const box = { x: X(x0), y: Y(y1), w: x1 - x0, h: y1 - y0 }
+      const obj: ImageObj = { id: uid(), type: 'image', page: index, origin: n.a.id, ...box, src: crop.src }
+      result.objects.push(obj)
+      result.imported.push({ ref: n.a.id, page: index, popupRef: n.a.popupRef ?? null, snapshot: snapshot([obj]), box })
+    })
   }
 
   for (const { a, objs } of native) {
@@ -212,7 +238,7 @@ function toNative(
   page: number,
   X: (x: number) => number,
   Y: (y: number) => number,
-  rawDA?: string,
+  raw?: RawAnnot,
 ): Obj[] | null {
   const width = a.borderStyle?.width || 1
   const opacity = a.opacity ?? 1
@@ -227,8 +253,9 @@ function toNative(
       })
   }
 
-  if (a.subtype === 'Line' && a.lineCoordinates?.length === 4) {
-    const [x1, y1, x2, y2] = a.lineCoordinates
+  const coords = raw?.line ?? a.lineCoordinates
+  if (a.subtype === 'Line' && coords?.length === 4) {
+    const [x1, y1, x2, y2] = coords
     const [start, end] = a.lineEndings ?? []
     const line: LineObj = {
       id: uid(),
@@ -252,7 +279,7 @@ function toNative(
   const freeText = a.textContent?.join('\n') || a.contentsObj?.str
   if (a.subtype === 'FreeText' && freeText) {
     // Prefer the annotation's own DA; pdf.js guesses it from the appearance when one exists.
-    const parsed = parseDA(rawDA)
+    const parsed = parseDA(raw?.da)
     const da = {
       fontName: parsed.fontName ?? a.defaultAppearanceData?.fontName,
       fontSize: parsed.fontSize ?? a.defaultAppearanceData?.fontSize,
@@ -288,6 +315,78 @@ function lineStyle(a: AnnotData, width: number): LineObj['style'] {
 /** Objects created from one annotation, in a stable form for "was it changed?" checks. */
 export function snapshot(objs: Obj[]) {
   return JSON.stringify([...objs].sort((a, b) => a.id.localeCompare(b.id)))
+}
+
+/**
+ * Compares strokes we rebuilt from an annotation's coordinates with the annotation's
+ * real rendering. Each must lie (within a small tolerance) on top of the other.
+ */
+function looksTheSame(objs: Obj[], crop: { rect: number[]; canvas: HTMLCanvasElement }, view: number[]) {
+  const { canvas } = crop
+  const w = canvas.width
+  const h = canvas.height
+  const [vx0, , , vy1] = view
+  const [rx0, , , ry1] = crop.rect
+  // top-left page points -> crop pixels
+  const px = (x: number) => (x + vx0 - rx0) * RASTER
+  const py = (y: number) => (ry1 - (vy1 - y)) * RASTER
+
+  const ours = document.createElement('canvas')
+  ours.width = w
+  ours.height = h
+  const ctx = ours.getContext('2d', { willReadFrequently: true })!
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  for (const o of objs) {
+    const pts = o.type === 'ink' ? o.points : o.type === 'line' ? [o.x1, o.y1, o.x2, o.y2] : []
+    if (pts.length < 2) continue
+    ctx.lineWidth = Math.max(1, (o as { width: number }).width * RASTER)
+    ctx.beginPath()
+    ctx.moveTo(px(pts[0]), py(pts[1]))
+    for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(px(pts[i]), py(pts[i + 1]))
+    if (pts.length === 2) ctx.lineTo(px(pts[0]) + 0.1, py(pts[1]))
+    ctx.stroke()
+  }
+  const a = mask(canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data)
+  const b = mask(ctx.getImageData(0, 0, w, h).data)
+  const tol = Math.ceil(1.5 * RASTER)
+  const coverage = (src: Uint8Array, other: Uint8Array) => {
+    const near = dilate(other, w, h, tol)
+    let n = 0
+    let hit = 0
+    for (let i = 0; i < src.length; i++) {
+      if (!src[i]) continue
+      n++
+      if (near[i]) hit++
+    }
+    return n ? hit / n : 1
+  }
+  return coverage(a, b) > 0.85 && coverage(b, a) > 0.85
+}
+
+function mask(rgba: Uint8ClampedArray) {
+  const m = new Uint8Array(rgba.length / 4)
+  for (let i = 0; i < m.length; i++) m[i] = rgba[i * 4 + 3] > 64 ? 1 : 0
+  return m
+}
+
+/** Square dilation by r pixels (separable max filter). */
+function dilate(m: Uint8Array, w: number, h: number, r: number) {
+  const tmp = new Uint8Array(m.length)
+  const out = new Uint8Array(m.length)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!m[y * w + x]) continue
+      for (let dx = Math.max(0, x - r); dx <= Math.min(w - 1, x + r); dx++) tmp[y * w + dx] = 1
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      if (!tmp[y * w + x]) continue
+      for (let dy = Math.max(0, y - r); dy <= Math.min(h - 1, y + r); dy++) out[dy * w + x] = 1
+    }
+  }
+  return out
 }
 
 /** Pixel box (at RASTER scale) and matching point rectangle for an annotation. */
@@ -366,7 +465,7 @@ async function rasterizeIsolated(source: AnnotSource, index: number, items: { a:
           break
         }
       }
-      out.push(any ? { rect: box.rect, src: canvas.toDataURL('image/png') } : null)
+      out.push(any ? { rect: box.rect, src: canvas.toDataURL('image/png'), canvas } : null)
     }
     return out
   } finally {
