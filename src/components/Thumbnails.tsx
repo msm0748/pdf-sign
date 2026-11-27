@@ -19,9 +19,16 @@ export function Thumbnails({ pages, sizes, statics, objects, current, onSelect }
   const listRef = useRef<HTMLDivElement>(null)
 
   // Keep the current page's thumbnail in view as the document scrolls.
+  // Scroll only the list itself: scrollIntoView would also scroll ancestors, and can
+  // shift the whole (overflow: hidden) app while the user is dragging something.
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-thumb="${current}"]`)
-    el?.scrollIntoView({ block: 'nearest' })
+    const list = listRef.current
+    const el = list?.querySelector<HTMLElement>(`[data-thumb="${current}"]`)
+    if (!list || !el) return
+    const top = el.offsetTop // .thumbs-list is the offset parent (position: relative)
+    const bottom = top + el.offsetHeight
+    if (top < list.scrollTop) list.scrollTop = top - 8
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight + 8
   }, [current])
 
   return (
@@ -132,7 +139,18 @@ function MiniObjects({ objects, statics, size }: { objects: Obj[]; statics: Stat
             )
           }
           case 'image':
-            return <image key={o.id} href={o.src} x={o.x} y={o.y} width={o.w} height={o.h} preserveAspectRatio="none" />
+            return (
+              <image
+                key={o.id}
+                href={o.src}
+                x={o.x}
+                y={o.y}
+                width={o.w}
+                height={o.h}
+                preserveAspectRatio="none"
+                style={o.blend ? { mixBlendMode: o.blend } : undefined}
+              />
+            )
           case 'text':
             return (
               <text

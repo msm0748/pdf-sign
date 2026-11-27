@@ -323,7 +323,7 @@ export function PageView(props: Props) {
               style={{ left: o.x * scale, top: o.y * scale, width: o.w * scale, height: o.h * scale }}
               onPointerDown={(e) => startMove(e, o)}
             >
-              <img src={o.src} alt="서명" draggable={false} />
+              <img src={o.src} alt="" draggable={false} style={o.blend ? { mixBlendMode: o.blend } : undefined} />
               {selectedId === o.id && interactive && (
                 <span className="handle se" onPointerDown={(e) => startResize(e, o)} />
               )}
@@ -510,6 +510,16 @@ function TextBox({
         onBlur={(e) => onDone(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') ref.current!.blur()
+          // Home/End at the start/end of the text would otherwise scroll the whole viewer.
+          if ((e.key === 'Home' || e.key === 'End') && !e.metaKey && !e.ctrlKey) {
+            e.preventDefault()
+            const t = ref.current!
+            const v = t.value
+            const at = t.selectionStart
+            const pos = e.key === 'Home' ? v.lastIndexOf('\n', at - 1) + 1 : (v.indexOf('\n', at) + 1 || v.length + 1) - 1
+            if (e.shiftKey) t.setSelectionRange(Math.min(pos, t.selectionStart), Math.max(pos, t.selectionEnd))
+            else t.setSelectionRange(pos, pos)
+          }
           e.stopPropagation()
         }}
       />

@@ -62,6 +62,8 @@ export interface ImageObj extends Base {
   w: number
   h: number
   src: string // PNG data URL
+  /** Imported text-markup highlights blend with the page so the text shows through. */
+  blend?: 'multiply'
 }
 
 export type Obj = TextObj | InkObj | LineObj | ImageObj
@@ -110,4 +112,9 @@ export interface ImportedAnnot {
   page: number
   popupRef: string | null
   snapshot: string // objects created from it, serialized; compared on save
+  /**
+   * For annotations imported as pictures: the picture's box on import. On save a moved
+   * or resized picture updates the original annotation in place instead of replacing it.
+   */
+  box?: { x: number; y: number; w: number; h: number }
 }

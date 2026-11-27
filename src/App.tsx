@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { openPdf } from './lib/pdfjs'
 import type { DrawOpts, ImageObj, ImportedAnnot, LineOpts, Obj, PageSize, StaticImage, TextOpts, Tool } from './types'
-import { importAnnotations } from './lib/annotations'
+import { importAnnotations, loadAnnotationSource } from './lib/annotations'
 import { useObjectHistory } from './lib/history'
 import { useZoomPan } from './lib/useZoomPan'
 import { download, exportPdf } from './lib/exportPdf'
@@ -15,19 +14,6 @@ import { Thumbnails } from './components/Thumbnails'
 import { OptionsBar } from './components/OptionsBar'
 import { SignatureModal } from './components/SignatureModal'
 import './App.css'
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-
-// Data files pdf.js needs for non-embedded CJK fonts, standard fonts, JPEG 2000 /
-// JBIG2 images and color profiles. Served from /pdfjs/ by the plugin in vite.config.ts.
-const pdfjsBase = new URL(`${import.meta.env.BASE_URL}pdfjs/`, window.location.href).href
-const PDFJS_DATA = {
-  cMapUrl: `${pdfjsBase}cmaps/`,
-  cMapPacked: true,
-  standardFontDataUrl: `${pdfjsBase}standard_fonts/`,
-  wasmUrl: `${pdfjsBase}wasm/`,
-  iccUrl: `${pdfjsBase}iccs/`,
-}
 
 interface Doc {
   name: string
@@ -83,7 +69,7 @@ export default function App() {
     setError('')
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const pdf = await pdfjs.getDocument({ data: bytes.slice(), ...PDFJS_DATA }).promise
+      const pdf = await openPdf(bytes.slice())
       const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
       const sizes = pages.map((p) => {
         const v = p.getViewport({ scale: 1, rotation: 0 })
@@ -93,8 +79,9 @@ export default function App() {
       const statics: StaticImage[][] = []
       const imported: ImportedAnnot[] = []
       const initial: Obj[] = []
+      const source = await loadAnnotationSource(bytes).catch(() => undefined)
       for (let i = 0; i < pages.length; i++) {
-        const r = await importAnnotations(pages[i], i).catch((err) => {
+        const r = await importAnnotations(pages[i], i, source).catch((err) => {
           console.warn(`Could not import annotations on page ${i + 1}`, err)
           return { objects: [], statics: [], imported: [] }
         })
@@ -274,7 +261,12 @@ export default function App() {
   }, [doc])
 
   const goToPage = (i: number) => {
-    scrollRef.current?.querySelector(`[data-page="${i}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // Scroll the viewer only (scrollIntoView would also scroll its ancestors).
+    const viewer = scrollRef.current
+    const el = viewer?.querySelector<HTMLElement>(`[data-page="${i}"]`)
+    if (!viewer || !el) return
+    const delta = el.getBoundingClientRect().top - viewer.getBoundingClientRect().top - 24
+    viewer.scrollBy({ top: delta, behavior: 'smooth' })
   }
 
   if (!doc) {
